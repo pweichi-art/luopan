@@ -44,13 +44,37 @@ const CITIES = [
 const LOC_KEY = 'luopan.loc';
 function loadLoc() { try { return JSON.parse(localStorage.getItem(LOC_KEY)); } catch (e) { return null; } }
 function saveLoc(l) { try { localStorage.setItem(LOC_KEY, JSON.stringify(l)); } catch (e) {} }
-let LOC = loadLoc() || { name: '台北（預設）', lat: 25.03, lon: 121.56, auto: false };
+let LOC = loadLoc() || { name: '台北', lat: 25.03, lon: 121.56, auto: false, isDefault: true };
+let locating = false, locErr = '';
+const DAY_MS = 86400000;
+// 沒有網路時只能靠衛星：要開高精度，而且第一次定位可能要等上一分鐘
 function locate(done) {
-  if (!navigator.geolocation) { done && done(false); return; }
+  if (locating) return;
+  if (!navigator.geolocation) { locErr = '這個瀏覽器不支援定位，請改選城市。'; done(); return; }
+  locating = true; locErr = '';
   navigator.geolocation.getCurrentPosition(p => {
-    LOC = { name: '目前位置', lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3), auto: true };
-    saveLoc(LOC); done && done(true);
-  }, () => done && done(false), { timeout: 10000, maximumAge: 86400000 });
+    locating = false;
+    LOC = { name: '目前位置', lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3), auto: true, t: Date.now() };
+    saveLoc(LOC); done();
+  }, e => {
+    locating = false;
+    locErr = e.code === 1 ? '定位失敗：你沒有允許使用位置。請改選城市。'
+      : e.code === 3 ? '定位失敗：60 秒內沒定到位。請到空曠處再試，或改選城市。'
+      : '定位失敗：抓不到衛星訊號。請到空曠處再試，或改選城市。';
+    done();
+  }, { enableHighAccuracy: true, timeout: 60000, maximumAge: 60000 });
+}
+function locText() {
+  const age = LOC.t ? Math.floor((Date.now() - LOC.t) / DAY_MS) : 0;
+  return `${LOC.name}（${LOC.lat}, ${LOC.lon}）` + (age > 0 ? `，${age} 天前定位` : '');
+}
+function renderLoc() {
+  if (!$('sunLoc')) return;
+  $('sunLoc').textContent = locating ? '定位中…空曠處比較快，最多等 60 秒' : locText();
+  $('sunGps').disabled = locating;
+  const msg = locErr || (LOC.isDefault && !locating ? '還沒定位，太陽位置暫時用台北估算。' : '');
+  $('sunLocMsg').textContent = msg;
+  $('sunLocMsg').style.display = msg ? '' : 'none';
 }
 
 // ---------- 窗戶分析 ----------
@@ -110,7 +134,7 @@ function analysisHTML(name, facing) {
       ${row('夏至', a.s)}${row('春秋分', a.e)}${row('冬至', a.w)}</table>
     <p class="muted">單位：小時，陽光直射進窗戶的時間。</p>
     ${a.tips.length ? `<ul class="tips">${a.tips.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}
-    <p class="muted">位置：${esc(LOC.name)}。只算太陽方向，對面建築、屋簷、陽台的遮擋算不到，實際日照會比較少。</p>`;
+    <p class="muted">位置：${esc(LOC.name)}${LOC.isDefault ? '（還沒定位，暫用台北估算）' : ''}。只算太陽方向，對面建築、屋簷、陽台的遮擋算不到，實際日照會比較少。</p>`;
 }
 // 給紀錄頁用
 window.recSunTags = r => analyzeFacing(recTrue(r)).tags;
@@ -189,13 +213,14 @@ function buildPanel() {
       <button class="chip" id="sunGps" style="margin-left:4px">重新定位</button>
       <select id="sunCity" style="margin-top:6px"><option value="">選城市…</option>${CITIES.map((c, i) => `<option value="${i}">${c[0]}</option>`).join('')}</select>
     </div>
+    <div class="status bad" id="sunLocMsg" style="display:none"></div>
     <p class="muted">金色弧線是太陽一天的路徑：越外圈越低（接近地平線），越內圈越高。方位以正北計算。</p>`;
   panel.querySelectorAll('#sunDays .chip').forEach(c => c.onclick = () => setPreset(c.dataset.p));
   $('sunRange').oninput = e => { sunMin = +e.target.value; drawSunNow(); };
-  $('sunGps').onclick = () => { $('sunLoc').textContent = '定位中…'; locate(ok => { if (!ok) alert('定位失敗，請改選城市'); refreshSun(); }); };
+  $('sunGps').onclick = startLocate;
   $('sunCity').onchange = e => {
     const c = CITIES[+e.target.value]; if (!c) return;
-    LOC = { name: c[0], lat: c[1], lon: c[2], auto: false }; saveLoc(LOC); e.target.value = ''; refreshSun();
+    LOC = { name: c[0], lat: c[1], lon: c[2], auto: false }; locErr = ''; saveLoc(LOC); e.target.value = ''; refreshSun();
   };
 }
 function setPreset(p) {
@@ -206,14 +231,18 @@ function setPreset(p) {
   sunMin = p === 'today' && nm > rs.rise && nm < rs.set ? nm : 15 * 60;
   refreshSun();
 }
+function startLocate() {
+  locate(refreshSun);
+  renderLoc();
+}
 function refreshSun() {
+  renderLoc();
   drawSunPath();
   if (!sunRS || sunRS.rise == null) return;
   const r = $('sunRange');
   r.min = sunRS.rise; r.max = sunRS.set; r.value = sunMin = Math.min(Math.max(sunMin, sunRS.rise), sunRS.set);
   const a = sunPos(atMin(sunDay, sunRS.rise), LOC.lat, LOC.lon).az, b = sunPos(atMin(sunDay, sunRS.set), LOC.lat, LOC.lon).az;
   $('sunRS').textContent = `日出 ${hm(sunRS.rise)} ${dir16(a)} ${a.toFixed(0)}°・日落 ${hm(sunRS.set)} ${dir16(b)} ${b.toFixed(0)}°`;
-  $('sunLoc').textContent = `${LOC.name}（${LOC.lat}, ${LOC.lon}）`;
   drawSunNow();
 }
 let lastSun = null;
@@ -227,12 +256,18 @@ function updateSunText(s) {
 }
 // 你現在面對的方向，這個時間陽光會不會直射進來
 function updateFacing() {
-  if (!sunOn || !lastSun || !haveReading) return;
-  const f = trueHeadingNow(), s = lastSun;
-  const k = s.alt > 0 ? Math.cos(rad(s.alt)) * Math.cos(rad(s.az - f)) : 0;
-  $('sunFace').innerHTML = s.alt <= 0 ? '' : k > 0.17
-    ? `<span style="color:var(--warn)">☀️ 你面對的方向（${dir16(f)}）這時候<b>有陽光直射</b>進來</span>`
-    : `<span style="color:var(--ink2)">你面對的方向（${dir16(f)}）這時候<b>照不到</b>直射陽光</span>`;
+  if (!sunOn || !lastSun || curPage !== 'compass' || document.hidden) return;
+  const s = lastSun;
+  let html = '';
+  if (!readingOK()) html = '<span style="color:var(--ink2)">方向讀數未更新，無法判斷你面對的方向有沒有陽光。</span>';
+  else if (s.alt > 0) {
+    const f = trueHeadingNow();
+    html = Math.cos(rad(s.alt)) * Math.cos(rad(s.az - f)) > 0.17
+      ? `<span style="color:var(--warn)">☀️ 你面對的方向（${dir16(f)}）這時候<b>有陽光直射</b>進來</span>`
+      : `<span style="color:var(--ink2)">你面對的方向（${dir16(f)}）這時候<b>照不到</b>直射陽光</span>`;
+  }
+  const box = $('sunFace');
+  if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
 }
 setInterval(updateFacing, 400);
 
@@ -244,7 +279,8 @@ function showSun(on) {
   if (on) {
     if (!panel.innerHTML) buildPanel();
     setPreset(sunPreset);
-    if (!loadLoc()) { $('sunLoc').textContent = '定位中…'; locate(() => refreshSun()); }
+    // 還沒定位過，或上次定位已超過一天（可能換地方了）就重新定位；失敗時繼續用舊位置並提示
+    if (!loadLoc() || (LOC.auto && (!LOC.t || Date.now() - LOC.t > DAY_MS))) startLocate();
   }
 }
 $('sunBtn').onclick = () => showSun(!sunOn);

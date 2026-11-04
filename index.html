@@ -150,8 +150,6 @@ nav.tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stro
 .sheet { background: var(--card); border-radius: 20px; padding: 22px 20px; width: 100%; max-width: 400px; }
 .sheet h3 { margin: 0 0 8px; font-size: 19px; }
 .sheet input { width: 100%; font: inherit; font-size: 16px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); margin-top: 10px; }
-#manual { display: none; margin-top: 10px; }
-#manual input { width: 100%; }
 ul.tips { padding-left: 20px; margin: 6px 0; }
 /* ---------- 農民曆 ---------- */
 .datebar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
@@ -192,6 +190,10 @@ select { font: inherit; font-size: 15px; padding: 9px 10px; border-radius: 12px;
 .formrow { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 .formrow label { font-size: 14px; color: var(--ink2); }
 .rec { cursor: pointer; }
+.status.bad { color: var(--bad); font-weight: 600; }
+#p-compass.noread .deg, #p-compass.noread .shan, #p-compass.noread #zx, #p-compass.noread .dialwrap { opacity: .3; }
+.toast { position: fixed; left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); max-width: 488px; margin: 0 auto; background: var(--ink); color: var(--bg); border-radius: 14px; padding: 13px 16px; font-size: 14px; line-height: 1.5; z-index: 8; display: none; cursor: pointer; }
+.toast.on { display: block; }
 .pkrow { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line2); padding: 9px 4px; color: var(--ink); font-size: 15px; }
 .pkrow span { color: var(--ink2); font-size: 13px; }
 .pkrow.on { background: var(--ink); color: var(--bg); border-radius: 8px; }
@@ -243,10 +245,7 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
     <button class="chip" id="starBtn">顯示流年飛星</button>
     <button class="chip" id="shenBtn">吉神方位</button>
     <button class="chip" id="sunBtn">日照</button>
-  </div>
-  <div id="manual" class="card">
-    <div class="muted">找不到方向感測器，目前是示範模式，拖曳下面的滑桿轉動羅盤。</div>
-    <input type="range" id="manualRange" min="0" max="359.9" step="0.1" value="0">
+    <button class="chip" id="ecoBtn">省電</button>
   </div>
   <div class="row">
     <button class="btn primary" id="lockBtn">鎖定讀數</button>
@@ -295,11 +294,22 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
 <section class="page" id="p-records">
   <h2>量測紀錄</h2>
   <div class="card" id="recList"></div>
+  <div class="row">
+    <button class="btn" id="recExport">匯出備份</button>
+    <button class="btn" id="recImport">匯入備份</button>
+  </div>
+  <input type="file" id="recFile" accept=".json,application/json" hidden>
   <p class="muted">點一筆紀錄可以看日照分析。量窗戶時：面朝窗外、手機頂端朝外。紀錄只存在這支手機裡，不會上傳。</p>
 </section>
 
 <!-- ============ 說明 ============ -->
 <section class="page" id="p-help">
+  <h2>離線狀態</h2>
+  <div class="card">
+    <dl class="kv" id="offKv"></dl>
+    <p class="muted" style="margin-bottom:0">出發前先開飛航模式、把 App 完全關掉再打開，確認功能正常。</p>
+  </div>
+
   <h2>怎麼量房子座向</h2>
   <div class="card">
     <ul class="tips">
@@ -357,10 +367,12 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
 <div class="overlay on" id="startOv">
   <div class="sheet">
     <h3>簡約羅盤</h3>
-    <p class="muted">把手機放平、遠離金屬，按下開始。使用時螢幕會保持常亮。</p>
+    <p class="muted">把手機放平、遠離金屬，按下開始。在羅盤頁時螢幕會保持常亮，可以用「省電」關閉。</p>
     <div class="row"><button class="btn primary" id="startBtn">開始使用</button></div>
   </div>
 </div>
+
+<div id="toast" class="toast" role="status"></div>
 
 <!-- 說明彈窗 -->
 <div class="overlay" id="infoOv">
@@ -592,38 +604,54 @@ function onRel(e) {                               // 少數瀏覽器：deviceori
   if (e.absolute && e.alpha != null) onAbs(e);
 }
 
-let manualMode = false;
+// 讀數超過這個時間沒更新就視為不可信（手機靜止時瀏覽器也可能暫停送資料，所以提示輕轉手機）
+const STALE_MS = 3000;
+let started = false, permDenied = false, sensorOn = false, attachedAt = 0;
+const useAbs = 'ondeviceorientationabsolute' in window;           // Android Chrome
+const onOrient = e => e.webkitCompassHeading != null ? onIOS(e) : onRel(e);  // iPhone / 其他
+function setSensor(on) {
+  if (on === sensorOn) return;
+  sensorOn = on;
+  const [type, fn] = useAbs ? ['deviceorientationabsolute', onAbs] : ['deviceorientation', onOrient];
+  if (on) { attachedAt = performance.now(); rawHist = []; addEventListener(type, fn); }
+  else removeEventListener(type, fn);
+}
+const readingAge = () => performance.now() - Math.max(lastEvent, attachedAt);
+const readingOK = () => haveReading && (locked || readingAge() <= STALE_MS);
 async function start() {
   $('startOv').classList.remove('on');
   // 新版 Chrome 也有 requestPermission，不能拿它判斷是不是 iPhone；
   // 有就先要授權，再依瀏覽器實際支援的事件來讀
   try {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      await DeviceOrientationEvent.requestPermission();
+      permDenied = await DeviceOrientationEvent.requestPermission() !== 'granted';
     }
   } catch (err) { console.warn(err); }
-  if ('ondeviceorientationabsolute' in window) {
-    addEventListener('deviceorientationabsolute', onAbs);        // Android Chrome
-  } else {
-    addEventListener('deviceorientation', e => e.webkitCompassHeading != null ? onIOS(e) : onRel(e));  // iPhone / 其他
-  }
-  keepAwake();
-  setTimeout(() => { if (!haveReading) enableManual(); }, 2500);
-}
-function enableManual() {
-  manualMode = true;
-  $('lvTxt').textContent = '示範模式沒有水平資料';
-  $('manual').style.display = 'block';
-  const r = $('manualRange');
-  const f = () => { rawHist = []; haveReading = false; pushHeading(+r.value); };
-  r.addEventListener('input', f); f();
+  started = true;
+  syncPower();
+  askPersist();
 }
 
+// ================= 省電 =================
+const ECO_KEY = 'luopan.eco';
+let eco = false, curPage = 'compass';
+try { eco = localStorage.getItem(ECO_KEY) === '1'; } catch (e) {}
 let wakeLock = null;
-async function keepAwake() {
-  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+async function syncWake() {
+  const want = started && curPage === 'compass' && !eco && document.visibilityState === 'visible';
+  try {
+    if (want && !wakeLock && 'wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!want && wakeLock) await wakeLock.release();
+  } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !$('startOv').classList.contains('on')) keepAwake(); });
+// 紀錄、說明頁用不到方向，連感測器一起關掉
+function syncPower() {
+  if (started) setSensor(curPage !== 'records' && curPage !== 'help');
+  syncWake();
+}
+document.addEventListener('visibilitychange', syncWake);
 
 // ================= 讀數換算 =================
 function shanInfo(h) {
@@ -648,6 +676,10 @@ const LEVEL_OK = 2;                              // 2° 以內算水平
 let lastLv = '';
 function renderLevel() {
   if (!haveTilt) return;
+  if (!readingOK() && !locked) {
+    if (lastLv !== 'wait') { lastLv = 'wait'; $('lvTxt').textContent = '水平儀：等待感測器'; $('lvTxt').classList.remove('ok'); $('bubble').setAttribute('fill', 'var(--ink2)'); $('lvRing').setAttribute('stroke', 'var(--ink2)'); }
+    return;
+  }
   const k = 1.6;                                 // 每 1° 移動 1.6 單位（約 10° 碰到外圈）
   let x = -tg * k, y = -tb * k;
   const r = Math.hypot(x, y), max = 22;
@@ -670,24 +702,56 @@ function renderLevel() {
   $('lvTxt').classList.toggle('ok', ok);
 }
 function frame() {
-  requestAnimationFrame(frame);
-  if (!haveReading) return;
-  const h = currentHeading();
-  if (!shownInit) { shown = h; shownInit = true; }
-  const diff = ((h - shown + 540) % 360) - 180;
-  shown += diff * (Math.abs(diff) > 90 ? 1 : 0.35);
-  dial.setAttribute('transform', `rotate(${-shown})`);
-  render(h);
-  renderPointers(h);
-  updateLive();
-  renderLevel();
+  const onCompass = curPage === 'compass';
+  if (onCompass && !eco) requestAnimationFrame(frame);
+  else setTimeout(frame, onCompass ? 100 : 250);          // 省電模式每秒 10 次，其他頁每秒 4 次
+  if (document.hidden || !started) return;
+  if (onCompass) {
+    if (haveReading) {
+      const h = currentHeading();
+      if (!shownInit) { shown = h; shownInit = true; dial.setAttribute('transform', `rotate(${-shown})`); }
+      const diff = ((h - shown + 540) % 360) - 180;
+      if (Math.abs(diff) > 0.03) {                         // 沒在動就不重畫
+        shown += diff * (Math.abs(diff) > 90 ? 1 : eco ? 0.7 : 0.35);
+        dial.setAttribute('transform', `rotate(${-shown})`);
+      }
+      render(h);
+    } else renderNoReading();
+    renderLevel();
+  } else if (curPage === 'wealth' || curPage === 'almanac') {
+    renderPointers();
+    updateLive();
+  }
+}
+function setReadState(bad) {
+  $('p-compass').classList.toggle('noread', bad);
+  $('lockBtn').disabled = bad && !locked;
+}
+// 還沒收到過讀數：明確顯示沒有資料，絕不顯示假數字
+function renderNoReading() {
+  const waited = readingAge() > STALE_MS;
+  const key = 'none' + waited + permDenied;
+  if (key === lastTxt) return; lastTxt = key;
+  setReadState(true);
+  $('deg').innerHTML = '—<small>°</small>';
+  $('shan').textContent = '—';
+  $('shanSub').textContent = '無讀數';
+  $('zx').textContent = '坐— 向—';
+  const j = $('jian'); j.className = ''; j.textContent = '';
+  const st = $('status');
+  st.className = 'status' + (permDenied || waited ? ' bad' : '');
+  st.textContent = permDenied ? '你沒有允許讀取方向感測器，羅盤無法運作。'
+    : waited ? '收不到方向感測器資料，這個羅盤現在不能用。請改用實體指南針，或重新開啟 App 再試。'
+    : '正在等待方向感測器…';
 }
 let lastTxt = '';
 function render(h) {
   const face = shanInfo(h), sit = shanInfo(h + 180);
   const gua = GUA[Math.floor(norm(h + 22.5) / 45) % 8];
-  const key = h.toFixed(1) + locked + tiltBad + useTrue + (performance.now() - lastEvent > 1500) + Math.round(spread());
+  const stale = !readingOK();
+  const key = h.toFixed(1) + locked + tiltBad + useTrue + stale + Math.round(spread());
   if (key === lastTxt) return; lastTxt = key;
+  setReadState(stale);
 
   $('deg').innerHTML = h.toFixed(1) + '<small>°</small>';
   $('shan').textContent = SHAN[face.i] + '山';
@@ -695,26 +759,28 @@ function render(h) {
   $('zx').textContent = `坐${SHAN[sit.i]}向${SHAN[face.i]}`;
 
   const j = $('jian');
-  if (face.kind === 'jian') { j.className = 'pill warn'; j.textContent = `兼${SHAN[sit.nb]}${SHAN[face.nb]}`; }
+  if (stale) { j.className = 'pill bad'; j.textContent = '讀數未更新'; }
+  else if (face.kind === 'jian') { j.className = 'pill warn'; j.textContent = `兼${SHAN[sit.nb]}${SHAN[face.nb]}`; }
   else if (face.kind === 'edge') { j.className = 'pill bad'; j.textContent = `交界 ${SHAN[face.i]}/${SHAN[face.nb]}`; }
   else { j.className = 'pill good'; j.textContent = '正向'; }
   const lp = $('lockPill');
   lp.className = locked ? 'pill lock' : ''; lp.textContent = locked ? '已鎖定' : '';
 
   let st = '';
-  if (!locked && !manualMode) {
-    if (performance.now() - lastEvent > 1500) st = '沒有收到感測器資料…';
-    else if (tiltBad) st = '傾斜太多，讀數會偏，請把手機放平';
+  if (stale) st = '上面的數字已經不是目前方向。請輕轉手機；如果數字不恢復，就是感測器沒有反應，請改用實體指南針。';
+  else if (!locked) {
+    if (tiltBad) st = '傾斜太多，讀數會偏，請把手機放平';
     else if (spread() > 4) st = '讀數晃動中：拿穩一點，或在空中畫幾次「8」字校正';
   }
   if (!st && face.kind === 'edge') st = '剛好壓在兩座山交界，建議換個位置再量一次';
+  $('status').className = 'status' + (stale ? ' bad' : '');
   $('status').textContent = st;
 }
 
 // ================= 按鈕 =================
 $('startBtn').onclick = start;
 $('lockBtn').onclick = () => {
-  if (!haveReading) return;
+  if (!locked && !readingOK()) return;
   if (!locked) { lockedHeading = currentHeading(); locked = true; if (navigator.vibrate) navigator.vibrate(30); }
   else locked = false;
   $('lockBtn').textContent = locked ? '解除鎖定' : '鎖定讀數';
@@ -733,6 +799,17 @@ function setStars(on) {
   starLayer.setAttribute('visibility', on ? 'visible' : 'hidden');
   $('starBtn').classList.toggle('on', on);
 }
+function setEco(on) {
+  eco = on;
+  $('ecoBtn').classList.toggle('on', on);
+  try { localStorage.setItem(ECO_KEY, on ? '1' : '0'); } catch (e) {}
+  syncWake();
+}
+setEco(eco);
+$('ecoBtn').onclick = () => {
+  setEco(!eco);
+  toast(eco ? '省電模式：螢幕不再保持常亮，羅盤更新變慢' : '已關閉省電模式', 2500);
+};
 $('starBtn').onclick = () => setStars(starLayer.getAttribute('visibility') === 'hidden');
 $('shenBtn').onclick = () => showShen(shenLayer.getAttribute('visibility') === 'hidden');
 $('showOnDial').onclick = () => { setStars(true); go('compass'); };
@@ -741,7 +818,10 @@ $('showOnDial').onclick = () => { setStars(true); go('compass'); };
 function go(p) {
   document.querySelectorAll('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  curPage = p;
+  syncPower();
   if (p === 'records') renderRecords();
+  if (p === 'help') renderOffline();
   if (p === 'almanac' && window.almanacShow) almanacShow();
   scrollTo(0, 0);
 }
@@ -750,7 +830,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => go(b
 // ================= 紀錄 =================
 const KEY = 'luopan.records';
 function loadRecs() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }
-function saveRecs(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) {} }
+function saveRecs(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); return true; } catch (e) { return false; } }
 $('saveBtn').onclick = () => {
   const h = lockedHeading, f = shanInfo(h), s = shanInfo(h + 180);
   $('saveInfo').textContent = `${h.toFixed(1)}°（${useTrue ? '正北' : '磁北'}）坐${SHAN[s.i]}向${SHAN[f.i]}`;
@@ -771,8 +851,8 @@ $('saveOk').onclick = () => {
     zx: `坐${SHAN[s.i]}向${SHAN[f.i]}` + (f.kind === 'jian' ? `（兼${SHAN[s.nb]}${SHAN[f.nb]}）` : f.kind === 'edge' ? '（交界）' : ''),
     t: Date.now(),
   });
-  saveRecs(recs);
   $('saveOv').classList.remove('on');
+  if (!saveRecs(recs)) { showInfo('儲存失敗', '<p>這筆紀錄沒有存進手機，可能是儲存空間不足。請先抄下讀數。</p>'); return; }
   if (navigator.vibrate) navigator.vibrate(20);
   $('saveBtn').textContent = '已儲存 ✓';
   setTimeout(() => $('saveBtn').textContent = '存紀錄', 1500);
@@ -797,11 +877,56 @@ function renderRecords() {
       row.onclick = () => recSunDetail(r);
     }
     const del = document.createElement('button'); del.textContent = '刪除';
-    del.onclick = e => { e.stopPropagation(); if (confirm(`刪除「${r.name}」？`)) { const a = loadRecs(); a.splice(i, 1); saveRecs(a); renderRecords(); } };
+    del.onclick = e => { e.stopPropagation(); if (confirm(`刪除「${r.name}」？`)) { const a = loadRecs(); a.splice(i, 1); if (!saveRecs(a)) toast('刪除失敗', 3000); renderRecords(); } };
     row.append(big, mid, del);
     box.appendChild(row);
   });
 }
+
+// 備份：匯出成檔案存在手機，App 被清掉或換手機時還能匯回來
+const BACKUP_KEY = 'luopan.lastBackup';
+function exportRecs() {
+  const records = loadRecs();
+  if (!records.length) { toast('還沒有紀錄可以備份', 2500); return; }
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'luopan', v: 1, exported: d.getTime(), records }, null, 1)], { type: 'application/json' }));
+  a.download = `羅盤紀錄-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  try { localStorage.setItem(BACKUP_KEY, String(d.getTime())); } catch (e) {}
+  toast(`已匯出 ${records.length} 筆，檔案在手機的「下載」資料夾`, 4000);
+}
+// 匯入的檔案不一定可信，每個欄位都檢查過才收
+function cleanRec(r) {
+  if (!r || typeof r !== 'object') return null;
+  const deg = +r.deg, t = +r.t;
+  if (typeof r.name !== 'string' || typeof r.zx !== 'string') return null;
+  if (!Number.isFinite(deg) || deg < 0 || deg > 360 || !Number.isFinite(t) || t <= 0) return null;
+  if (r.north !== '磁北' && r.north !== '正北') return null;
+  return { name: r.name.slice(0, 40), deg, north: r.north, zx: r.zx.slice(0, 40), t };
+}
+async function importRecs(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
+  if (!data || data.app !== 'luopan' || !Array.isArray(data.records)) { toast('這不是羅盤紀錄的備份檔', 4000); return; }
+  const recs = loadRecs();
+  const seen = new Set(recs.map(r => `${r.t}|${r.name}|${r.deg}`));
+  let added = 0, bad = 0;
+  data.records.forEach(raw => {
+    const r = cleanRec(raw);
+    if (!r) { bad++; return; }
+    const k = `${r.t}|${r.name}|${r.deg}`;
+    if (!seen.has(k)) { seen.add(k); recs.push(r); added++; }
+  });
+  recs.sort((a, b) => b.t - a.t);
+  if (!saveRecs(recs)) { toast('匯入失敗，可能是儲存空間不足', 4000); return; }
+  renderRecords();
+  toast(`匯入 ${added} 筆新紀錄` + (bad ? `，${bad} 筆內容有誤已略過` : ''), 4000);
+}
+$('recExport').onclick = exportRecs;
+$('recImport').onclick = () => $('recFile').click();
+$('recFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importRecs(f); };
 
 // ================= 財位頁 =================
 (function buildGrid() {
@@ -826,30 +951,32 @@ function pointerHTML(id, star, color) {
 }
 pointerHTML('ptr9', 9, 'var(--gold)');
 pointerHTML('ptr8', 8, 'var(--good)');
-function renderPointers(h) {
-  if (!$('p-wealth').classList.contains('on')) return;
+const NO_DIR_TEXT = '方向讀數未更新，箭頭僅供參考';
+function renderPointers() {
+  if (curPage !== 'wealth' || !haveReading) return;
   [['ptr9', 9], ['ptr8', 8]].forEach(([id, st]) => {
     const p = byStar(st); if (!p) return;
     // 飛星方位以地理方位為準，箭頭用正北換算
-    const trueH = locked ? lockedHeading : useTrue ? currentHeading() : norm(magHeading() + DECL);
-    const rel = norm(DIR_DEG[p] - trueH);
+    const rel = norm(DIR_DEG[p] - trueHeadingNow());
     const a = $(id).querySelector('.arr'); if (a) a.setAttribute('transform', `rotate(${rel})`);
     const t = $(id + '-t');
-    if (t) t.textContent = rel < 20 || rel > 340 ? '就在你正前方' : rel < 180 ? `往右轉 ${Math.round(rel)}°` : `往左轉 ${Math.round(360 - rel)}°`;
+    if (t) t.textContent = readingOK() ? turnText(rel) : NO_DIR_TEXT;
   });
 }
 
 // 通用即時箭頭：元素帶 data-live-deg（地理方位角），裡面有 .arr 與 .livetxt
-function trueHeadingNow() { return locked ? lockedHeading : useTrue ? currentHeading() : norm(magHeading() + DECL); }
+function trueHeadingNow() { const h = currentHeading(); return useTrue ? h : norm(h + DECL); }
 function turnText(rel) { return rel < 20 || rel > 340 ? '就在你正前方' : rel < 180 ? `往右轉 ${Math.round(rel)}°` : `往左轉 ${Math.round(360 - rel)}°`; }
 function updateLive() {
+  if (!haveReading) return;
   const els = document.querySelectorAll('.page.on [data-live-deg]');
   if (!els.length) return;
+  const ok = readingOK();
   const th = trueHeadingNow();
   els.forEach(e => {
     const rel = norm(+e.dataset.liveDeg - th);
     const a = e.querySelector('.arr'); if (a) a.setAttribute('transform', `rotate(${rel})`);
-    const t = e.querySelector('.livetxt'); if (t) t.textContent = turnText(rel);
+    const t = e.querySelector('.livetxt'); if (t) t.textContent = ok ? turnText(rel) : NO_DIR_TEXT;
   });
 }
 
@@ -875,8 +1002,64 @@ document.querySelectorAll('#doorSeg button').forEach(b => b.onclick = () => {
 });
 drawRoom('C');
 
+// ================= 離線：長期保存、狀態、更新提示 =================
+let toastTimer = null;
+function toast(msg, ms, action) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  t.onclick = action || (() => t.classList.remove('on'));
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => t.classList.remove('on'), ms);
+}
+async function askPersist() {
+  try { if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch (e) {}
+}
+function swStatus() {
+  return new Promise(resolve => {
+    const sw = 'serviceWorker' in navigator && navigator.serviceWorker.controller;
+    if (!sw) { resolve(null); return; }
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), 2000);
+    ch.port1.onmessage = e => { clearTimeout(timer); resolve(e.data); };
+    sw.postMessage({ type: 'status' }, [ch.port2]);
+  });
+}
+async function renderOffline() {
+  const st = await swStatus();
+  const row = (k, ok, txt) => `<dt>${k}</dt><dd style="color:var(--${ok ? 'good' : 'warn'})">${ok ? '✓' : '⚠'} ${txt}</dd>`;
+  let html = !st ? row('App 檔案', false, '還沒存進手機。請連上網路打開 App，等一下再回來看。')
+    : st.missing.length ? row('App 檔案', false, `缺 ${st.missing.length} 個檔案，請連上網路重新打開。`)
+    : row('App 檔案', true, `${st.total} 個檔案都在手機裡，版本 ${st.version}`);
+  let persisted = null;
+  try { if (navigator.storage && navigator.storage.persisted) persisted = await navigator.storage.persisted(); } catch (e) {}
+  html += row('長期保存', persisted === true, persisted ? '已取得，手機空間不足時系統不會自動清除'
+    : '尚未取得，空間不足時可能被清除。把 App 加到主畫面後再打開一次會比較容易取得。');
+  const n = loadRecs().length;
+  let last = 0;
+  try { last = +localStorage.getItem(BACKUP_KEY) || 0; } catch (e) {}
+  const ld = new Date(last);
+  html += row('紀錄備份', n === 0 || last > 0, n === 0 ? '目前沒有紀錄'
+    : last ? `共 ${n} 筆，上次匯出 ${ld.getMonth() + 1}/${ld.getDate()}` : `共 ${n} 筆，還沒備份過，可到紀錄頁匯出`);
+  $('offKv').innerHTML = html;
+}
+let lastSwCheck = 0;
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) toast('新版已下載，點這裡更新（現在正在量測可以稍後再按）', 0, () => location.reload());
+    else toast('已存進手機，之後沒有網路也能使用', 4000);
+    if (curPage === 'help') renderOffline();
+  });
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
+  // App 從背景切回來不會重新載入，每小時最多檢查一次新版；沒網路就算了
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || Date.now() - lastSwCheck < 3600000) return;
+    lastSwCheck = Date.now();
+    navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+  });
+}
 requestAnimationFrame(frame);
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
 </script>
 <script src="almanac.js"></script>
 <script src="sun.js"></script>
