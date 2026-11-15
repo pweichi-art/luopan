@@ -204,6 +204,29 @@ select { font: inherit; font-size: 15px; padding: 9px 10px; border-radius: 12px;
 .suntbl th { color: var(--ink2); font-weight: 500; }
 .suntbl td:first-child { text-align: left; color: var(--ink2); }
 ul.tips li { line-height: 1.7; margin: 3px 0; }
+/* ---------- 格局 ---------- */
+.flwrap { position: relative; margin-top: 4px; }
+.flsvg { display: block; width: 100%; aspect-ratio: 1; background: var(--card); border: 1px solid var(--line2); border-radius: 16px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.flsvg .g0 { stroke: var(--line2); stroke-width: .02; } .flsvg .g1 { stroke: var(--line); stroke-width: .03; } .flsvg .g5 { stroke: var(--ink2); stroke-width: .04; opacity: .5; }
+.fl-main { fill: var(--dial2); stroke: var(--ink); stroke-width: .12; stroke-linejoin: round; }
+.fl-open { fill: none; stroke: var(--ink); stroke-width: .12; stroke-linejoin: round; stroke-linecap: round; }
+.fl-open.balc { stroke: var(--gold); stroke-dasharray: .3 .2; }
+.fl-balc { fill: var(--gold); fill-opacity: .15; stroke: var(--gold); stroke-width: .08; stroke-dasharray: .3 .2; }
+.fl-balc.off { fill-opacity: .04; opacity: .6; }
+.fl-sec.s0 { fill: var(--accent); opacity: .07; } .fl-sec.s1 { fill: var(--gold); opacity: .1; }
+.fl-ray { stroke: var(--accent); stroke-width: .04; stroke-dasharray: .2 .15; opacity: .7; }
+.fl-lbl, .fl-gua, .fl-len, .fl-mark { text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--card); stroke-width: .08; }
+.fl-lbl { fill: var(--ink); font-weight: 700; } .fl-lbl.n { fill: var(--accent); }
+.fl-gua { fill: var(--ink2); } .fl-len { fill: var(--ink2); font-variant-numeric: tabular-nums; }
+.fl-mark { fill: #fff; stroke: none; font-weight: 700; }
+.fl-center { fill: var(--ink); stroke: var(--card); stroke-width: .05; }
+.fl-door { stroke: var(--accent); stroke-width: .1; stroke-linecap: round; }
+.fl-pt { fill: var(--ink); } .fl-pt.first { fill: var(--accent); } .fl-pt.balc { fill: var(--gold); }
+.fl-ncirc { fill: var(--card); stroke: var(--line); stroke-width: .03; }
+.flzoom { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.flzoom button { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 18px; padding: 0; }
+.flitem { padding: 8px 0; border-bottom: 1px solid var(--line2); }
+.flitem .muted { margin-top: 3px; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -280,6 +303,9 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
   </div>
   <p class="muted">各派說法不同，這裡用的是最常見的「明財位」與「玄空飛星」流年財位，參考就好。</p>
 </section>
+
+<!-- ============ 格局 ============ -->
+<section class="page" id="p-floor"></section>
 
 <!-- ============ 農民曆 ============ -->
 <section class="page" id="p-almanac">
@@ -358,6 +384,7 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
 <nav class="tabs">
   <button data-p="compass" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>羅盤</button>
   <button data-p="wealth"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>財位</button>
+  <button data-p="floor"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/></svg>格局</button>
   <button data-p="almanac"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>農民曆</button>
   <button data-p="records"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>紀錄</button>
   <button data-p="help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>說明</button>
@@ -648,7 +675,7 @@ async function syncWake() {
 }
 // 紀錄、說明頁用不到方向，連感測器一起關掉
 function syncPower() {
-  if (started) setSensor(curPage !== 'records' && curPage !== 'help');
+  if (started) setSensor(curPage !== 'records' && curPage !== 'help' && curPage !== 'floor');
   syncWake();
 }
 document.addEventListener('visibilitychange', syncWake);
@@ -823,6 +850,7 @@ function go(p) {
   if (p === 'records') renderRecords();
   if (p === 'help') renderOffline();
   if (p === 'almanac' && window.almanacShow) almanacShow();
+  if (p === 'floor' && window.floorShow) floorShow();
   scrollTo(0, 0);
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.p));
@@ -886,16 +914,16 @@ function renderRecords() {
 // 備份：匯出成檔案存在手機，App 被清掉或換手機時還能匯回來
 const BACKUP_KEY = 'luopan.lastBackup';
 function exportRecs() {
-  const records = loadRecs();
-  if (!records.length) { toast('還沒有紀錄可以備份', 2500); return; }
+  const records = loadRecs(), plans = window.floorPlansForBackup ? floorPlansForBackup() : [];
+  if (!records.length && !plans.length) { toast('還沒有紀錄可以備份', 2500); return; }
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'luopan', v: 1, exported: d.getTime(), records }, null, 1)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'luopan', v: 2, exported: d.getTime(), records, plans }, null, 1)], { type: 'application/json' }));
   a.download = `羅盤紀錄-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   try { localStorage.setItem(BACKUP_KEY, String(d.getTime())); } catch (e) {}
-  toast(`已匯出 ${records.length} 筆，檔案在手機的「下載」資料夾`, 4000);
+  toast(`已匯出 ${records.length} 筆紀錄` + (plans.length ? `、${plans.length} 張格局圖` : '') + '，檔案在手機的「下載」資料夾', 4000);
 }
 // 匯入的檔案不一定可信，每個欄位都檢查過才收
 function cleanRec(r) {
@@ -921,8 +949,9 @@ async function importRecs(file) {
   });
   recs.sort((a, b) => b.t - a.t);
   if (!saveRecs(recs)) { toast('匯入失敗，可能是儲存空間不足', 4000); return; }
+  const fp = Array.isArray(data.plans) && window.floorImport ? floorImport(data.plans) : { added: 0, bad: 0 };
   renderRecords();
-  toast(`匯入 ${added} 筆新紀錄` + (bad ? `，${bad} 筆內容有誤已略過` : ''), 4000);
+  toast(`匯入 ${added} 筆新紀錄` + (fp.added ? `、${fp.added} 張格局圖` : '') + (bad + fp.bad ? `，${bad + fp.bad} 筆內容有誤已略過` : ''), 4000);
 }
 $('recExport').onclick = exportRecs;
 $('recImport').onclick = () => $('recFile').click();
@@ -1063,5 +1092,6 @@ requestAnimationFrame(frame);
 </script>
 <script src="almanac.js"></script>
 <script src="sun.js"></script>
+<script src="floor.js"></script>
 </body>
 </html>
