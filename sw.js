@@ -2,7 +2,7 @@
 // 更新靠瀏覽器背景比對 sw.js：內容一變就把整包檔案下載進新倉庫，全部成功才切換，
 // 中途失敗就繼續用舊版，不會新舊檔案混在一起。
 // CACHE 的版本號由 stamp.py 依檔案內容自動產生（git commit 時自動跑），不要手改。
-const CACHE = 'luopan-366685be';
+const CACHE = 'luopan-30b0eb46';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './lunar.js', './almanac.js', './sun.js', './floor.js'];
 
 self.addEventListener('install', e => {

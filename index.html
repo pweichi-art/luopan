@@ -207,7 +207,7 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
 /* ---------- 格局 ---------- */
 .flwrap { position: relative; margin-top: 4px; }
 .flsvg { display: block; width: 100%; aspect-ratio: 1; background: var(--card); border: 1px solid var(--line2); border-radius: 16px; touch-action: none; user-select: none; -webkit-user-select: none; }
-.flsvg .g0 { stroke: var(--line2); stroke-width: .02; } .flsvg .g1 { stroke: var(--line); stroke-width: .03; } .flsvg .g5 { stroke: var(--ink2); stroke-width: .04; opacity: .5; }
+.flsvg .g0 { stroke: var(--line); opacity: .6; } .flsvg .g1 { stroke: var(--line); } .flsvg .g5 { stroke: var(--ink2); opacity: .5; }
 .fl-main { fill: var(--dial2); stroke: var(--ink); stroke-width: .12; stroke-linejoin: round; }
 .fl-open { fill: none; stroke: var(--ink); stroke-width: .12; stroke-linejoin: round; stroke-linecap: round; }
 .fl-open.balc { stroke: var(--gold); stroke-dasharray: .3 .2; }
@@ -225,6 +225,18 @@ ul.tips li { line-height: 1.7; margin: 3px 0; }
 .fl-ncirc { fill: var(--card); stroke: var(--line); stroke-width: .03; }
 .flzoom { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .flzoom button { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 18px; padding: 0; }
+.fl-aim { fill: var(--accent); fill-opacity: .12; stroke: var(--accent); stroke-width: .04; }
+.fl-aim.close { fill: var(--good); stroke: var(--good); fill-opacity: .3; }
+.fl-aim.off { fill: none; stroke: var(--ink2); stroke-dasharray: .1 .1; }
+.fl-aimstem { stroke: var(--ink2); stroke-dasharray: .08 .08; opacity: .6; }
+.fl-cross { stroke: var(--accent); opacity: .35; }
+.fl-rubber { stroke: var(--accent); stroke-linecap: round; opacity: .8; }
+.fl-tip { text-anchor: middle; dominant-baseline: central; fill: var(--ink); font-weight: 700; paint-order: stroke; stroke: var(--card); stroke-width: .12; }
+.fllen { margin-top: 10px; }
+.fllen input { width: 110px; font: inherit; font-size: 17px; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.flarrows { display: grid; grid-template-columns: repeat(3, 64px); gap: 8px; justify-content: center; margin-top: 10px; }
+.flarrows button { height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--dial2); color: var(--ink); font-size: 24px; font-weight: 700; }
+.flarrows button:active { background: var(--ink); color: var(--bg); }
 .flitem { padding: 8px 0; border-bottom: 1px solid var(--line2); }
 .flitem .muted { margin-top: 3px; line-height: 1.6; }
 </style>

@@ -177,6 +177,11 @@
     <svg id="flSvg" class="flsvg"></svg>
     <div class="flzoom"><button id="flZin">＋</button><button id="flZout">－</button><button id="flFit">⤢</button></div>
   </div>
+  <div class="card fllen" id="flLen">
+    <div class="formrow" style="margin-top:0"><label for="flLenV">輸入牆長</label><input id="flLenV" type="number" inputmode="decimal" step="0.1" min="0.1" max="100" placeholder="例如 4.5"><span class="muted">公尺，再按方向</span></div>
+    <div class="flarrows"><span></span><button data-d="0,-1" aria-label="往上">↑</button><span></span><button data-d="-1,0" aria-label="往左">←</button><button data-d="0,1" aria-label="往下">↓</button><button data-d="1,0" aria-label="往右">→</button></div>
+    <p class="muted" style="margin:6px 0 0">上下左右是指「圖上」的方向，不用管真實方位，對準方位交給後面的座向。</p>
+  </div>
   <div class="row"><button class="btn" id="flUndo">上一步</button><button class="btn" id="flDone">完成外框</button><button class="btn" id="flClear">清除</button></div>
   <h2>座向</h2>
   <div class="card" id="flFace"></div>
@@ -186,11 +191,11 @@
 
   const svg = document.getElementById('flSvg');
   let mode = 'main', draft = [];            // draft：陽台畫到一半的點
-  let view = { cx: 6, cy: 6, size: 14 };    // 畫面看的範圍（公尺）
+  let view = { cx: 3.5, cy: 3.5, size: 9 };  // 畫面看的範圍（公尺）；9 公尺寬時每格約手指一半寬
 
   function fitView() {
-    const p = cur(), pts = p ? p.main.concat(...p.balc) : [];
-    if (pts.length < 2) { view = { cx: 6, cy: 6, size: 14 }; return; }
+    const p = cur(), pts = p ? p.main.concat(...p.balc, draft) : [];
+    if (pts.length < 2) { view = pts.length ? { cx: pts[0][0], cy: pts[0][1], size: 9 } : { cx: 3.5, cy: 3.5, size: 9 }; return; }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     pts.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
     view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(6, Math.max(x1 - x0, y1 - y0) * 1.5 + 3) };
@@ -200,14 +205,21 @@
 
   function hint() {
     const p = cur(); let t;
-    if (!p) t = '按「新增」開始畫一張格局圖。先量好外牆每一段的長度（大概到 0.5 公尺就好）。';
-    else if (mode === 'main' && !p.mainDone) t = p.main.length ? `繼續點下一個轉角（每格 0.5 公尺）。點回第一個點或按「完成外框」收尾。` : '在方格上點出房子外牆的轉角，一個接一個繞一圈。一指拖曳可移動畫面。';
+    if (!p) t = '先量好外牆每一段的長度（大概到 0.5 公尺就好），在下方輸入長度再按方向鍵，或用手指按住方格開始畫。';
+    else if (mode === 'main' && !p.mainDone) {
+      if (!p.main.length) t = '兩種畫法任選：① 在下方輸入牆長再按方向鍵，一段一段繞一圈（最準）；② 手指按住方格，瞄準點會出現在手指上方，放開才加點。兩指可移動、縮放畫面。';
+      else {
+        const a = p.main[0], b = p.main[p.main.length - 1], gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        t = `繼續下一段（每格 0.5 公尺）。回到起點（紅點）會自動完成。` + (p.main.length >= 3 && gap > 0.05 ? `目前離起點還差 ${+gap.toFixed(1)} 公尺。` : '');
+      }
+    }
     else if (mode === 'main') t = '外框完成。可以拖曳轉角微調；有陽台到「② 陽台」，接著到「③ 大門」點大門那面牆。';
-    else if (mode === 'balc') t = draft.length ? '繼續點陽台的轉角，點回第一點完成。' : '沿著陽台外緣點出轉角（要貼著房子外牆畫）。沒有陽台可以跳過。';
-    else t = p.mainDone ? '點一下大門所在的那面牆（點的位置就是門的位置）。' : '要先完成外框。';
+    else if (mode === 'balc') t = draft.length ? '繼續畫陽台的下一段（可輸入長度），回到第一點完成。' : '先用手指在外牆上點陽台的起點，再用方向鍵或手指沿陽台外緣畫一圈。沒有陽台可以跳過。';
+    else t = p.mainDone ? '手指按住、把瞄準點移到大門的位置，放開就設定好。' : '要先完成外框。';
     document.getElementById('flHint').textContent = t;
     document.getElementById('flDone').disabled = !(p && ((mode === 'main' && !p.mainDone && p.main.length >= 3) || (mode === 'balc' && draft.length >= 3)));
     document.getElementById('flDone').textContent = mode === 'balc' ? '完成陽台' : '完成外框';
+    document.getElementById('flLen').style.display = (mode === 'main' && (!p || !p.mainDone)) || (p && mode === 'balc') ? '' : 'none';
   }
 
   function draw() {
@@ -216,9 +228,11 @@
     const px = vs / (svg.clientWidth || 360);                 // 1 個螢幕像素 = 多少公尺
     let h = '';
     // 方格：細線 0.5m、粗線 1m 不畫太多，每 5m 再加深
-    const g0x = Math.floor(vx / SNAP) * SNAP, g0y = Math.floor(vy / SNAP) * SNAP;
-    for (let x = g0x; x <= vx + vs; x += SNAP) { const m5 = Math.abs(x / 5 - Math.round(x / 5)) < 1e-6, m1 = Math.abs(x - Math.round(x)) < 1e-6; h += `<line x1="${F(x)}" y1="${vy}" x2="${F(x)}" y2="${vy + vs}" class="${m5 ? 'g5' : m1 ? 'g1' : 'g0'}"/>`; }
-    for (let y = g0y; y <= vy + vs; y += SNAP) { const m5 = Math.abs(y / 5 - Math.round(y / 5)) < 1e-6, m1 = Math.abs(y - Math.round(y)) < 1e-6; h += `<line x1="${vx}" y1="${F(y)}" x2="${vx + vs}" y2="${F(y)}" class="${m5 ? 'g5' : m1 ? 'g1' : 'g0'}"/>`; }
+    // 方格多畫一圈（3 倍範圍），拖曳畫面時不用重畫也不會露白
+    const gx0 = Math.floor((vx - vs) / SNAP) * SNAP, gy0 = Math.floor((vy - vs) / SNAP) * SNAP, ge = vs * 3, step = vs > 30 ? 1 : SNAP;
+    const cls = v => Math.abs(v / 5 - Math.round(v / 5)) < 1e-6 ? 'g5' : Math.abs(v - Math.round(v)) < 1e-6 ? 'g1' : 'g0';
+    for (let x = gx0; x <= gx0 + ge; x += step) h += `<line x1="${F(x)}" y1="${F(gy0)}" x2="${F(x)}" y2="${F(gy0 + ge)}" class="${cls(x)}" style="stroke-width:${F(px * (cls(x) === 'g0' ? 0.6 : 1))}"/>`;
+    for (let y = gy0; y <= gy0 + ge; y += step) h += `<line x1="${F(gx0)}" y1="${F(y)}" x2="${F(gx0 + ge)}" y2="${F(y)}" class="${cls(y)}" style="stroke-width:${F(px * (cls(y) === 'g0' ? 0.6 : 1))}"/>`;
     if (p) {
       const R = rotation(p), A = p.mainDone ? analyze(p) : null;
       const ptsStr = a => a.map(q => q.join(',')).join(' ');
@@ -279,91 +293,185 @@
         draft.forEach((q, i) => h += `<circle cx="${q[0]}" cy="${q[1]}" r="${F(px * (i === 0 ? 8 : 5))}" class="fl-pt balc"/>`);
       }
     }
-    svg.innerHTML = h;
+    svg.innerHTML = h + '<g id="flAim"></g>';
     hint();
   }
 
-  // ---------- 觸控：點一下＝加點，拖曳＝移動畫面，兩指＝縮放，拖轉角＝微調 ----------
+  // ---------- 觸控 ----------
+  // 一指：按住出現瞄準點（在手指上方，不會被擋住），移動微調，放開才加點。
+  // 兩指：移動畫面＋縮放。拖曳中只動「鏡頭」，放開才整張重畫，手機上比較順。
+  const AIM_OFF = 60;                         // 瞄準點在手指上方幾個像素
   const ptrs = new Map();
-  let gesture = null;
-  function toWorld(e) {
+  let gesture = null, vbRaf = 0;
+  const pxPerM = () => (svg.clientWidth || 360) / view.size;
+  function clientToWorld(x, y) {
     const r = svg.getBoundingClientRect(), [vx, vy, vs] = vb();
-    return [vx + (e.clientX - r.left) / r.width * vs, vy + (e.clientY - r.top) / r.height * vs];
+    return [vx + (x - r.left) / r.width * vs, vy + (y - r.top) / r.height * vs];
   }
+  const toWorld = e => clientToWorld(e.clientX, e.clientY);
   const snap = v => Math.round(v / SNAP) * SNAP;
+  function setVB() {
+    if (vbRaf) return;
+    vbRaf = requestAnimationFrame(() => { vbRaf = 0; const [vx, vy, vs] = vb(); svg.setAttribute('viewBox', `${vx} ${vy} ${vs} ${vs}`); });
+  }
+  function canDraw() {
+    const p = cur();
+    return mode === 'balc' || (mode === 'main' && (!p || !p.mainDone)) || (mode === 'door' && p && p.mainDone);
+  }
+  const aimLayer = () => document.getElementById('flAim');
+  function clearAim() { const g = aimLayer(); if (g) g.innerHTML = ''; }
+  // 大門：找最靠近的牆上一點
+  function nearestWall(p, w) {
+    let best = null;
+    const n = p.main.length;
+    for (let i = 0; i < n; i++) {
+      const a = p.main[i], b = p.main[(i + 1) % n], ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey;
+      if (!L2) continue;
+      const t = Math.min(1, Math.max(0, ((w[0] - a[0]) * ex + (w[1] - a[1]) * ey) / L2));
+      const x = a[0] + ex * t, y = a[1] + ey * t, d = Math.hypot(x - w[0], y - w[1]);
+      if (!best || d < best.d) best = { e: i, t, d, x, y };
+    }
+    return best;
+  }
+  const ARROW = (dx, dy) => dx === 0 && dy === 0 ? '' : Math.abs(dx) < 1e-6 ? (dy > 0 ? '↓' : '↑') : Math.abs(dy) < 1e-6 ? (dx > 0 ? '→' : '←') : (dy > 0 ? (dx > 0 ? '↘' : '↙') : (dx > 0 ? '↗' : '↖'));
+  function updateAim(e) {
+    const p = cur(), g = aimLayer();
+    const w = clientToWorld(e.clientX, e.clientY - AIM_OFF), px = 1 / pxPerM(), [vx, vy, vs] = vb();
+    const fw = toWorld(e);
+    let h = `<line x1="${F(fw[0])}" y1="${F(fw[1])}" x2="${F(w[0])}" y2="${F(w[1])}" class="fl-aimstem" style="stroke-width:${F(px)}"/>`;
+    if (mode === 'door') {
+      const b = p && nearestWall(p, w);
+      gesture.w = w;
+      if (b && b.d < 1.5) h += `<circle cx="${F(b.x)}" cy="${F(b.y)}" r="${F(px * 12)}" class="fl-aim"/><circle cx="${F(b.x)}" cy="${F(b.y)}" r="${F(px * 4)}" fill="var(--accent)"/><text x="${F(b.x)}" y="${F(b.y - px * 26)}" class="fl-tip" style="font-size:${F(px * 14)}px">放開設為大門</text>`;
+      else h += `<circle cx="${F(w[0])}" cy="${F(w[1])}" r="${F(px * 12)}" class="fl-aim off"/><text x="${F(w[0])}" y="${F(w[1] - px * 26)}" class="fl-tip" style="font-size:${F(px * 14)}px">移到牆上</text>`;
+    } else {
+      const q = [snap(w[0]), snap(w[1])], pts = mode === 'balc' ? draft : (p ? p.main : []);
+      gesture.q = q;
+      const last = pts[pts.length - 1], first = pts[0];
+      const closing = pts.length >= 3 && Math.hypot(q[0] - first[0], q[1] - first[1]) < 0.01;
+      // 十字線幫忙對齊
+      h += `<line x1="${F(vx - vs)}" y1="${F(q[1])}" x2="${F(vx + 2 * vs)}" y2="${F(q[1])}" class="fl-cross" style="stroke-width:${F(px)}"/><line x1="${F(q[0])}" y1="${F(vy - vs)}" x2="${F(q[0])}" y2="${F(vy + 2 * vs)}" class="fl-cross" style="stroke-width:${F(px)}"/>`;
+      let tip = '放開加起點';
+      if (last) {
+        const dx = q[0] - last[0], dy = q[1] - last[1], L = Math.hypot(dx, dy);
+        h += `<line x1="${F(last[0])}" y1="${F(last[1])}" x2="${F(q[0])}" y2="${F(q[1])}" class="fl-rubber" style="stroke-width:${F(px * 3)}"/>`;
+        tip = closing ? (mode === 'balc' ? '放開完成陽台' : '放開完成外框') : L < 0.01 ? '同一點' : `${ARROW(dx, dy)} ${+L.toFixed(1)}m`;
+      }
+      h += `<circle cx="${F(q[0])}" cy="${F(q[1])}" r="${F(px * 12)}" class="fl-aim${closing ? ' close' : ''}"/><circle cx="${F(q[0])}" cy="${F(q[1])}" r="${F(px * 3)}" fill="var(--accent)"/>`;
+      h += `<text x="${F(q[0])}" y="${F(q[1] - px * 28)}" class="fl-tip" style="font-size:${F(px * 15)}px">${tip}</text>`;
+    }
+    g.innerHTML = h;
+  }
   svg.addEventListener('pointerdown', e => {
-    svg.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    try { svg.setPointerCapture(e.pointerId); } catch (err) {}
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (ptrs.size === 2) {
-      const [a, b] = [...ptrs.values()];
-      gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), size: view.size };
+    if (ptrs.size === 2) {                       // 第二根手指放下：改成移動／縮放，取消瞄準
+      clearAim();
+      const [a, b] = [...ptrs.values()], r = svg.getBoundingClientRect();
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      gesture = { type: 'two', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, size0: view.size, anchor: clientToWorld(mx, my), rcx: r.left + r.width / 2, rcy: r.top + r.height / 2, W: r.width };
       return;
     }
-    const p = cur(), w = toWorld(e), tol = view.size / (svg.clientWidth || 360) * 16;
+    if (ptrs.size > 2) return;
+    const p = cur(), w = toWorld(e), tol = 22 / pxPerM();
     let vi = -1;
     if (p && p.mainDone && mode === 'main') vi = p.main.findIndex(q => Math.hypot(q[0] - w[0], q[1] - w[1]) < tol);
-    gesture = vi >= 0 ? { type: 'vertex', vi, moved: false } : { type: 'tap', sx: e.clientX, sy: e.clientY, cx: view.cx, cy: view.cy };
+    if (vi >= 0) gesture = { type: 'vertex', vi, moved: false };
+    else if (canDraw()) { gesture = { type: 'aim' }; updateAim(e); }
+    else gesture = { type: 'pan', sx: e.clientX, sy: e.clientY, cx: view.cx, cy: view.cy };
   });
   svg.addEventListener('pointermove', e => {
     if (!ptrs.has(e.pointerId) || !gesture) return;
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const scale = view.size / (svg.clientWidth || 360);
-    if (gesture.type === 'pinch' && ptrs.size === 2) {
-      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (d > 10) { view.size = Math.min(60, Math.max(4, gesture.size * gesture.d / d)); draw(); }
+    if (gesture.type === 'two') {
+      if (ptrs.size < 2) return;
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      view.size = Math.min(60, Math.max(3, gesture.size0 * gesture.d0 / d));
+      // 讓兩指中間那一點一直停在手指中間
+      view.cx = gesture.anchor[0] - (mx - gesture.rcx) / gesture.W * view.size;
+      view.cy = gesture.anchor[1] - (my - gesture.rcy) / gesture.W * view.size;
+      setVB();
+    } else if (gesture.type === 'aim') updateAim(e);
+    else if (gesture.type === 'pan') {
+      const s = view.size / (svg.clientWidth || 360);
+      view.cx = gesture.cx - (e.clientX - gesture.sx) * s; view.cy = gesture.cy - (e.clientY - gesture.sy) * s; setVB();
     } else if (gesture.type === 'vertex') {
       const p = cur(), w = toWorld(e), q = [snap(w[0]), snap(w[1])], old = p.main[gesture.vi];
       if (q[0] !== old[0] || q[1] !== old[1]) { p.main[gesture.vi] = q; gesture.moved = true; draw(); }
-    } else if (gesture.type === 'tap' || gesture.type === 'pan') {
-      const dx = e.clientX - gesture.sx, dy = e.clientY - gesture.sy;
-      if (gesture.type === 'tap' && Math.hypot(dx, dy) > 8) gesture.type = 'pan';
-      if (gesture.type === 'pan') { view.cx = gesture.cx - dx * scale; view.cy = gesture.cy - dy * scale; draw(); }
     }
   });
   function endPtr(e) {
     if (!ptrs.has(e.pointerId)) return;
     ptrs.delete(e.pointerId);
     if (!gesture) return;
-    if (gesture.type === 'pinch') { if (ptrs.size === 0) gesture = null; return; }
-    if (gesture.type === 'vertex' && gesture.moved) { persist(); renderAll(); }
-    if (gesture.type === 'tap' && e.type === 'pointerup') tapAt(toWorld(e));
-    gesture = null;
+    if (gesture.type === 'two') { if (!ptrs.size) { gesture = null; draw(); } return; }   // 兩指都放開才結束，避免剩一指時誤加點
+    const g = gesture; gesture = null;
+    if (g.type === 'aim') {
+      clearAim();
+      if (e.type !== 'pointerup') return;
+      if (mode === 'door') setDoor(g.w); else if (g.q) addPoint(g.q);
+    } else if (g.type === 'pan') draw();
+    else if (g.type === 'vertex' && g.moved) { persist(); renderAll(); }
   }
   svg.addEventListener('pointerup', endPtr);
   svg.addEventListener('pointercancel', endPtr);
-  svg.addEventListener('wheel', e => { e.preventDefault(); view.size = Math.min(60, Math.max(4, view.size * (e.deltaY > 0 ? 1.15 : 1 / 1.15))); draw(); }, { passive: false });
+  let wheelT = 0;
+  svg.addEventListener('wheel', e => {
+    e.preventDefault();
+    view.size = Math.min(60, Math.max(3, view.size * (e.deltaY > 0 ? 1.15 : 1 / 1.15))); setVB();
+    clearTimeout(wheelT); wheelT = setTimeout(draw, 150);
+  }, { passive: false });
 
-  function tapAt(w) {
+  // 加一個轉角（手指或輸入長度共用）
+  function addPoint(q, fit) {
     let p = cur();
     if (!p) { p = newPlan('我家'); renderSel(); }
-    const q = [snap(w[0]), snap(w[1])], tol = view.size / (svg.clientWidth || 360) * 16;
+    q = [+q[0].toFixed(3), +q[1].toFixed(3)];
     if (mode === 'main') {
       if (p.mainDone) return;
-      if (p.main.length >= 3 && Math.hypot(q[0] - p.main[0][0], q[1] - p.main[0][1]) < Math.max(tol, 0.01)) { finishMain(); return; }
+      if (p.main.length >= 3 && Math.hypot(q[0] - p.main[0][0], q[1] - p.main[0][1]) < 0.05) { finishMain(); return; }
       const last = p.main[p.main.length - 1];
-      if (last && last[0] === q[0] && last[1] === q[1]) return;
-      p.main.push(q); persist(); draw();
+      if (last && Math.hypot(last[0] - q[0], last[1] - q[1]) < 0.01) return;
+      p.main.push(q); persist();
     } else if (mode === 'balc') {
-      if (draft.length >= 3 && Math.hypot(q[0] - draft[0][0], q[1] - draft[0][1]) < Math.max(tol, 0.01)) { finishBalc(); return; }
+      if (draft.length >= 3 && Math.hypot(q[0] - draft[0][0], q[1] - draft[0][1]) < 0.05) { finishBalc(); return; }
       const last = draft[draft.length - 1];
-      if (last && last[0] === q[0] && last[1] === q[1]) return;
-      draft.push(q); draw();
-    } else if (mode === 'door') {
-      if (!p.mainDone) return;
-      // 找最近的牆
-      let best = null;
-      const n = p.main.length;
-      for (let i = 0; i < n; i++) {
-        const a = p.main[i], b = p.main[(i + 1) % n], ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey;
-        if (!L2) continue;
-        const t = Math.min(1, Math.max(0, ((w[0] - a[0]) * ex + (w[1] - a[1]) * ey) / L2));
-        const d = Math.hypot(a[0] + ex * t - w[0], a[1] + ey * t - w[1]);
-        if (!best || d < best.d) best = { e: i, t, d };
-      }
-      if (best && best.d < tol * 2.5) { p.door = { e: best.e, t: +best.t.toFixed(3) }; persist(); renderAll(); if (navigator.vibrate) navigator.vibrate(20); }
-      else toast('點靠近牆的地方', 2000);
+      if (last && Math.hypot(last[0] - q[0], last[1] - q[1]) < 0.01) return;
+      draft.push(q);
     }
+    if (navigator.vibrate) navigator.vibrate(10);
+    if (fit) fitView(); else keepInView(q);
+    draw();
   }
+  // 新的點跑出畫面外就把鏡頭移過去
+  function keepInView(q) {
+    const [vx, vy, vs] = vb(), m = vs * 0.12;
+    if (q[0] < vx + m || q[0] > vx + vs - m || q[1] < vy + m || q[1] > vy + vs - m) { view.cx = q[0]; view.cy = q[1]; }
+  }
+  function setDoor(w) {
+    const p = cur(); if (!p || !p.mainDone || !w) return;
+    const b = nearestWall(p, w);
+    if (b && b.d < 1.5) { p.door = { e: b.e, t: +b.t.toFixed(3) }; persist(); renderAll(); if (navigator.vibrate) navigator.vibrate(20); }
+    else toast('把瞄準點移到牆上再放開', 2000);
+  }
+  // 輸入長度＋方向鍵
+  document.querySelectorAll('#flLen .flarrows button').forEach(btn => btn.onclick = () => {
+    const inp = document.getElementById('flLenV'), L = parseFloat(inp.value);
+    if (!Number.isFinite(L) || L <= 0 || L > 100) { toast('先輸入這段牆的長度（公尺）', 2500); inp.focus(); return; }
+    let p = cur();
+    if (!p) { p = newPlan('我家'); renderSel(); }
+    const pts = mode === 'balc' ? draft : p.main;
+    if (!pts.length) {
+      if (mode === 'balc') { toast('先用手指在外牆上點陽台的起點', 3000); return; }
+      p.main.push([0, 0]);
+    }
+    const [dx, dy] = btn.dataset.d.split(',').map(Number), last = pts[pts.length - 1];
+    addPoint([last[0] + dx * L, last[1] + dy * L], true);
+    inp.value = '';
+  });
+
   function finishMain() {
     const p = cur();
     if (!p || p.main.length < 3) return;
